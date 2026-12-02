@@ -59,8 +59,14 @@ python explain.py report --data ../NeoJaundice --cache ../NeoJaundice/cache --ru
 ```
 
 ```bash
+python calibrate.py --runs outputs outputs_s1 outputs_s2 --save outputs
+```
+
+```bash
 python explain.py patient --runs outputs --photos a.jpg b.jpg c.jpg --ga 38 --age 5 --weight 3200 --sex M
 ```
+
+`calibrate.py` takes one run directory per seed (`train.py --seed 1 --out outputs_s1`, and so on). A single run also works.
 
 - `train.py` writes:
   - `outputs/cv_metrics.json` and `outputs/oof.csv`, the held-out prediction for every photo;
@@ -84,7 +90,7 @@ Everything in `report` is computed on held-out babies: each fold's model explain
 `patient` produces a card (PNG + JSON) for one baby:
 - the prediction per photo and overall;
 - a 95% range for the blood TSB, from the CV Bland-Altman limits;
-- the risk class, with a "confirm with a blood test" flag when the range crosses a risk threshold;
+- the risk class, and the **screening decision** ("blood test recommended") from the referral rule below;
 - photo-only vs clinical-only predictions;
 - how much each clinical value moved the prediction;
 - the baby's yellowness response;
@@ -92,14 +98,44 @@ Everything in `report` is computed on held-out babies: each fold's model explain
 
 Example: [reports/figures/v3/patient_card_example.png](reports/figures/v3/patient_card_example.png).
 
+### Recalibration and screening rule (`calibrate.py`)
+**The problem.** v3's predictions are compressed toward the middle:
+- the slope of predicted vs true TSB is about 0.68;
+- babies above 18 mg/dL come out about 4.7 too low;
+- babies below 5 come out about 1.2 too high;
+- with the plain 12/15 cut-offs, only **39% of High-risk (> 15) babies are called High**.
+
+**How the options were compared.** Every option is **cross-fitted**: the correction for each CV fold is learned only from the other folds' babies. Results are averaged over 3 seeds and computed per baby.
+
+| Option | R² | MAE | High called High | Low called Low | Mean error, TSB > 18 |
+|---|---|---|---|---|---|
+| None (raw) | 0.70 | 2.18 | 39% | 79% | −4.7 |
+| Isotonic recalibration | 0.69 | 2.21 | 50% | 75% | −4.2 |
+| De-shrink (inverse regression) | 0.57 | 2.74 | 71% | 74% | −2.6 |
+| Raw + re-learned Low/Medium/High cut-offs | 0.70 | 2.18 | 55% | 72% | −4.7 |
+
+- **No calibration fixes both the estimate and the extremes.**
+- De-shrinking catches more High-risk babies, but makes the TSB estimate clearly worse (R² 0.70 → 0.57).
+- **v3 therefore keeps the raw estimate (the most accurate) and adds a screening rule.** This is standard for transcutaneous bilirubin screening: refer for a blood test when the prediction passes a threshold chosen for high sensitivity.
+
+| Referral rule (cross-fitted) | Sensitivity | Specificity | Babies referred | Missed (of ~196) |
+|---|---|---|---|---|
+| **TSB > 15, 90% target: refer if pred ≥ 11.8 (default)** | **90%** | **61%** | 52% | 20 |
+| TSB > 15, 95% target | 95% | 54% | 59% | 10 |
+| TSB > 12, 90% target | 90% | 70% | 58% | 37 (of ~363) |
+
+- **How well the prediction separates risk (AUC):** 0.85 for TSB > 15 and 0.89 for TSB > 12.
+- **Missed babies can still be high:** the highest missed TSB was about 19–20 mg/dL. The tool is for **screening, not for replacing the blood test**.
+- **The trade-off curve:** [reports/figures/v3/referral_curve.png](reports/figures/v3/referral_curve.png).
+
 ### Limitations
-- **High TSB is under-predicted.** Predictions level off around 17 mg/dL, so many High-risk babies (> 15) are called Medium: 99 of 196 with seed 0. The Bland-Altman difference trends downward as TSB rises. Post-hoc recalibration fitted within the CV folds is the next step.
+- **High TSB is under-predicted** (see above). The screening rule compensates for referral decisions, but the displayed TSB value stays too low for very jaundiced babies.
 - **The Medium band (12–15) is narrow** compared with the ±6 mg/dL agreement limits, so the risk class is less reliable than the TSB estimate.
 - **One dataset.** Not validated on other populations, cameras or cards.
 
 ## Repository layout
 ```
-v3/                 production pipeline: core.py (preprocessing, data, model), train.py, explain.py, requirements.txt
+v3/                 production pipeline: core.py (preprocessing, data, model), train.py, explain.py, calibrate.py, requirements.txt
 experiments/        scripts behind the architecture comparison (see experiments/README.md)
 reports/            v3_proposal.md, results/ (CV metrics, seeds, XAI summaries), figures/
 development/        v1/v2 notebooks (v2 = multimodal_fusion_v2.ipynb)

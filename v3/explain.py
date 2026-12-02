@@ -180,12 +180,22 @@ def patient():
     no_clin, no_photo = float(predict(model, ims, np.zeros_like(xc)).mean()), float(predict(model, mean_img, xc).mean())
     yel = {d: float(predict(model, shift_lab(ims, 2, d), xc).mean() - tsb) if d else 0.0 for d in DELTAS}
     r = int(core.risk(tsb))
+    # screening decision from calibrate.py (cross-fitted referral rule); predictions are compressed at the top,
+    # so the rule refers well below 15 to catch most babies whose true TSB is above 15
+    cal_path = os.path.join(a.runs, 'calibration.json')
+    if os.path.exists(cal_path):
+        ref = json.load(open(cal_path))['referral']
+        refer = tsb >= ref['threshold']
+        flag = (f"BLOOD TEST RECOMMENDED (pred >= {ref['threshold']:.1f}; rule catches "
+                f"{100 * ref['cv_sensitivity']:.0f}% of babies with TSB > {ref['level']:g} in CV)") if refer else \
+               f"no blood test by the screening rule (pred < {ref['threshold']:.1f})"
+    else:
+        refer, flag = None, 'run calibrate.py to get the screening rule'
     res = dict(baby=name, predicted_tsb=round(tsb, 2), likely_blood_tsb_95pct=[round(lo, 1), round(hi, 1)], risk=RISK[r],
+               blood_test_recommended=refer, flag=flag,
                per_photo=[round(float(v), 2) for v in per_photo], photo_disagreement_sd=round(spread, 2), blood_tsb=truth,
                prediction_without_clinical=round(no_clin, 2), prediction_from_clinical_only=round(no_photo, 2),
-               clinical_contribution=contrib, yellowness_response=yel,
-               flag='CONFIRM WITH BLOOD TEST - 95% range crosses a risk threshold'
-                    if core.risk(lo) != core.risk(hi) else '', note=note)
+               clinical_contribution=contrib, yellowness_response=yel, note=note)
     os.makedirs(os.path.join(a.runs, 'patients'), exist_ok=True)
     stem = os.path.join(a.runs, 'patients', f'baby_{name}')
     json.dump(res, open(stem + '.json', 'w'), indent=1)
