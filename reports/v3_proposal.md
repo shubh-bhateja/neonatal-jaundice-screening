@@ -1,5 +1,16 @@
 # Neonatal Jaundice — v3 Proposal: Better Architecture + Explainability
 
+> **Update (final v3, 3 seeds × 5 folds):**
+>
+> | Model | R² per baby | MAE per baby (mg/dL) |
+> |---|---|---|
+> | v3, photo + clinical | 0.70 ± 0.02 | 2.18 ± 0.10 |
+> | v3, photo only | 0.68 ± 0.01 | 2.25 ± 0.02 |
+>
+> - The single-run 0.71 below was a favourable seed.
+> - Photo disagreement turned out **not** to predict error, so the patient card uses the CV Bland-Altman limits as its 95% range instead.
+> - See the README for the final pipeline.
+
 *2 Dec 2026. All numbers are from GPU runs on t3 (RTX 3080 Ti) and t7 (RTX 4090). Experiment scripts are in `experiments/`; raw results are in `reports/results/`; figures in `reports/figures/`. The production pipeline is `v3/`.*
 
 ## 0. How everything was evaluated
