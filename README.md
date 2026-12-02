@@ -66,6 +66,12 @@ python calibrate.py --runs outputs outputs_s1 outputs_s2 --save outputs
 python explain.py patient --runs outputs --photos a.jpg b.jpg c.jpg --ga 38 --age 5 --weight 3200 --sex M
 ```
 
+**Trained weights** (private, ask for access): [AI-Coder-27/neojaundice-v3](https://huggingface.co/AI-Coder-27/neojaundice-v3) on Hugging Face: the final model, the seed-0 fold models, scalers, `calibration.json` and the report JSONs. Download them into `v3/outputs` to run `explain.py patient` or `explain.py report` without training:
+
+```bash
+hf download AI-Coder-27/neojaundice-v3 --local-dir v3/outputs
+```
+
 `calibrate.py` takes one run directory per seed (`train.py --seed 1 --out outputs_s1`, and so on). A single run also works.
 
 - `train.py` writes:
