@@ -25,7 +25,7 @@ Code, training details and the full report: GitHub `shubh-bhateja/neonatal-jaund
 ## Files
 | Path | What |
 |---|---|
-| `final/model.keras`, `final/scaler.json` | Trained on all 743 babies. Use this for new patients. |
+| `final/model.keras`, `final/scaler.json` | Trained on all 743 babies (10% of them held out for early stopping). Use this for new patients. The referral threshold and 95% range were measured on the CV fold models, not on this model. |
 | `fold0..4/model.keras`, `scaler.json` | Seed-0 cross-validation models; each never saw its fold's babies. Needed for `explain.py report`. |
 | `calibration.json` | Referral threshold, fitted on held-out predictions. |
 | `report/summary.json` | Bland-Altman limits used for the patient card's 95% range (required by `explain.py patient`). |

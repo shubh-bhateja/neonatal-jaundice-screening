@@ -6,7 +6,8 @@ skin mask (which also picked up the red/magenta card patches)."""
 import os, json, hashlib, collections
 import cv2, numpy as np, pandas as pd
 
-IMG = 160                      # model input size (skin crops are ~190 px natively)
+IMG = int(os.environ.get('V3_IMG', 160))   # model input size (skin crops are ~190 px natively); env override for experiments
+BACKBONES = {'b0': 'EfficientNetB0', 'v2s': 'EfficientNetV2S', 'convnext_t': 'ConvNeXtTiny'}
 CLIN_COLS = ['gestational_age', 'age(day)', 'weight', 'male']
 CLIN_NAMES = ['gestational_age', 'age_days', 'weight', 'male']
 TARGET = 'blood(mg/dL)'        # TSB, mg/dL.  'Treatment' is NEVER used: Treatment==1 <=> TSB>=13 (label leak)
@@ -137,7 +138,7 @@ class ClinScaler:
 
 
 # ---------------------------------------------------------------- model
-def build_model(use_clin=True):
+def build_model(use_clin=True, backbone='b0'):
     """EfficientNetB0 (ImageNet) on the skin crop + clinical MLP -> concat -> TSB regression.
     Returns (model, backbone). Backbone layers live in the outer graph (input_tensor) so Grad-CAM can reach them."""
     import tensorflow as tf
@@ -146,7 +147,7 @@ def build_model(use_clin=True):
     # geometric augmentation only (active in training only): colour IS the signal, never jitter it
     x = tf.keras.Sequential([L.RandomFlip('horizontal_and_vertical'), L.RandomRotation(0.5, fill_mode='reflect'),
                              L.RandomZoom((-0.15, 0.1), fill_mode='reflect')], name='augment')(im_in)
-    base = tf.keras.applications.EfficientNetB0(include_top=False, weights='imagenet', pooling='avg', input_tensor=x)
+    base = getattr(tf.keras.applications, BACKBONES[backbone])(include_top=False, weights='imagenet', pooling='avg', input_tensor=x)
     base.trainable = False
     x = L.Dense(64, activation='relu', name='img_embed')(L.Dropout(.3)(base.output))
     ins = [im_in]

@@ -20,22 +20,25 @@ Non-invasive estimation of neonatal total serum bilirubin (TSB) from skin photos
 | **v3: photo + clinical** | **0.70 ± 0.02** | **2.18 ± 0.10** | 0.65 | 0.58 |
 | v3 photo-only ablation | 0.68 ± 0.01 | 2.25 ± 0.02 | 0.60 | 0.56 |
 | Card-corrected colour statistics + clinical (gradient-boosted trees) | 0.66 | 2.35 | 0.60 | 0.56 |
-| Clinical only (gradient-boosted trees) | 0.34 | 3.24 | — | — |
+| Clinical only (gradient-boosted trees) | 0.40 | 3.08 | — | — |
+| Age in days only (gradient-boosted trees) | 0.42 | 2.99 | — | — |
 | **v2, honest re-run** (no `Treatment`, duplicates dropped) | **0.33** | **3.40** | 0.32 | 0.41 |
 
 - "Per baby" is the average of the baby's photos. ± is the standard deviation over the 3 seeds; single seeds vary by up to 0.04 R².
 - **The photo carries most of the signal.** Adding clinical data gains +0.02 R² per baby (within seed noise) and +0.05 per photo.
 - Rows without ± are single runs:
   - the colour and v2 rows come from `experiments/` (`reports/results/cv_results.jsonl`);
-  - clinical-only comes from the initial data study, before deduplication.
+  - clinical-only and age-only use the v3 folds (`reports/results/baselines_backfill.json`).
 
 Bland-Altman against the blood test (held-out babies): bias −0.20 mg/dL, 95% limits of agreement −6.0 to +5.6 mg/dL.
 
+**Full audit and roadmap (Dec 2026):** [reports/audit_and_roadmap.md](reports/audit_and_roadmap.md): data and code audit, literature comparison, experiments (the LDS loss calls +8 points more High-risk babies High at no accuracy cost) and ranked next steps.
+
 ### Why v2's published numbers were too high
-- **`Treatment` leaks the label.** In this dataset Treatment = 1 exactly when TSB ≥ 13 mg/dL. Using it as an input hands the model the answer: R² 0.63 with it, 0.33 without it.
+- **`Treatment` leaks the label.** In this dataset Treatment = 1 exactly when TSB ≥ 13 mg/dL. Using it as an input hands the model the answer: clinical values + `Treatment` alone reach R² 0.77 with no photo. v2 re-run: R² 0.63 as published, 0.33 with `Treatment` removed and duplicates dropped (single 150-baby test split each, so only roughly comparable).
 - **30 duplicate photos.**
   - 18 pairs are copies within one baby.
-  - 6 photos are shared between *different* babies with different TSB labels: 0012↔0013, 0101↔0102, 0278↔0279, 0834↔0835.
+  - 6 duplicate pairs (12 photos) span *different* babies with different TSB labels: 0012↔0013 (all 3 photos), 0101↔0102, 0278↔0279, 0834↔0835.
   - v3 drops one copy of each within-baby duplicate and every cross-baby copy.
 - **v2's skin mask picked up the card.** Its HSV mask kept the red and magenta card patches: 18–46% of its "skin" pixels were card.
 
@@ -128,7 +131,7 @@ Example: [reports/figures/v3/patient_card_example.png](reports/figures/v3/patien
 |---|---|---|---|---|
 | **TSB > 15, 90% target: refer if pred ≥ 11.8 (default)** | **90%** | **61%** | 52% | 20 |
 | TSB > 15, 95% target | 95% | 54% | 59% | 10 |
-| TSB > 12, 90% target | 90% | 70% | 58% | 37 (of ~363) |
+| TSB > 12, 90% target | 90% | 70% | 58% | 37 (of 356) |
 
 - **How well the prediction separates risk (AUC):** 0.85 for TSB > 15 and 0.89 for TSB > 12.
 - **Missed babies can still be high:** the highest missed TSB was about 19–20 mg/dL. The tool is for **screening, not for replacing the blood test**.

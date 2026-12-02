@@ -17,6 +17,8 @@ ap.add_argument('--folds', type=int, default=5)
 ap.add_argument('--seed', type=int, default=0)
 ap.add_argument('--no-clin', action='store_true', help='photo-only ablation')
 ap.add_argument('--final', action='store_true', help='also train a deployment model on all babies')
+ap.add_argument('--backbone', default='b0', choices=list(core.BACKBONES))
+ap.add_argument('--lds', action='store_true', help='weight samples by inverse sqrt of smoothed label density (imbalanced regression)')
 ap.add_argument('--gpu-mem', type=int, default=None, help='cap GPU memory (MB) to share the GPU')
 a = ap.parse_args()
 
@@ -26,11 +28,16 @@ df, IM, CLIN = core.load_dataset(a.data, a.cache)
 y = df[core.TARGET].values.astype(np.float32)
 g = df.patient_id.values
 USE_CLIN = not a.no_clin
+W = np.ones_like(y)
+if a.lds:   # LDS (Yang et al. 2021): Gaussian-smoothed label histogram, weight ~ density^-1/2, mean 1
+    from scipy.ndimage import gaussian_filter1d
+    bins = np.clip(y.astype(int), 0, 26); dens = gaussian_filter1d(np.bincount(bins, minlength=27).astype(float), 2)
+    W = (1 / np.sqrt(dens[bins])).astype(np.float32); W /= W.mean()
 
 
 def dataset(idx, Xc, shuffle):
     X = (IM[idx], Xc[idx]) if USE_CLIN else IM[idx]
-    d = tf.data.Dataset.from_tensor_slices((X, y[idx]))
+    d = tf.data.Dataset.from_tensor_slices((X, y[idx], W[idx]) if (shuffle and a.lds) else (X, y[idx]))
     if shuffle:
         d = d.shuffle(len(idx), seed=a.seed, reshuffle_each_iteration=True)
     return d.batch(32, drop_remainder=shuffle).prefetch(tf.data.AUTOTUNE)
@@ -41,7 +48,7 @@ def fit_one(tr, va, seed):
     Early stopping on a held-out set of babies (va)."""
     tf.keras.utils.set_random_seed(seed)
     scaler = core.ClinScaler().fit(CLIN[tr]); Xc = scaler.transform(CLIN)
-    model, base = core.build_model(USE_CLIN)
+    model, base = core.build_model(USE_CLIN, a.backbone)
     cbs = lambda: [tf.keras.callbacks.EarlyStopping('val_mae', patience=10, restore_best_weights=True),
                    tf.keras.callbacks.ReduceLROnPlateau('val_mae', factor=.5, patience=4)]
     for lr, epochs, unfreeze in [(1e-3, 15, False), (1e-4, 60, True)]:
@@ -69,7 +76,7 @@ def metrics(pred):
         per_baby=dict(r2=r2_score(yp, pp), mae=mean_absolute_error(yp, pp), rmse=float(np.sqrt(mean_squared_error(yp, pp))),
                       risk_f1_macro=f1_score(core.risk(yp), core.risk(pp), average='macro'),
                       risk_confusion_low_med_high=confusion_matrix(core.risk(yp), core.risk(pp)).tolist()),
-        n_photos=len(y), n_babies=int(len(yp)), photo_only=not USE_CLIN, seed=a.seed)
+        n_photos=len(y), n_babies=int(len(yp)), photo_only=not USE_CLIN, seed=a.seed, backbone=a.backbone, img=core.IMG, lds=a.lds)
 
 
 t0 = time.time()

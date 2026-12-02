@@ -44,12 +44,13 @@ def predict(model, ims, xc):
 
 
 def shift_lab(ims, ch, delta):
-    """Counterfactual: move every pixel's Lab channel by delta (OpenCV 8-bit Lab units), keep the rest."""
+    """Counterfactual: move every pixel's CIE Lab channel by delta in real units (L* 0-100, a*/b* about +-128),
+    keep the rest. delta=0 gives the round-tripped image, which is the baseline for every shift."""
     out = np.empty_like(ims)
     for i, im in enumerate(ims):
-        lab = cv2.cvtColor(im, cv2.COLOR_RGB2LAB).astype(np.float32)
-        lab[..., ch] = np.clip(lab[..., ch] + delta, 0, 255)
-        out[i] = cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2RGB)
+        lab = cv2.cvtColor(im.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+        lab[..., ch] += delta
+        out[i] = np.clip(np.rint(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB) * 255), 0, 255)
     return out
 
 
@@ -103,9 +104,10 @@ def report():
     for k in sorted(set(folds)):
         model, sc = load(os.path.join(a.runs, f'fold{k}'))
         te = np.where(folds == k)[0]; ims, xc = IM[te], sc.transform(CLIN[te]); base = predict(model, ims, xc)
+        rt = predict(model, shift_lab(ims, 0, 0), xc)                    # baseline after the same colour round trip
         for ch, n in CHANNELS:
             for d in DELTAS:
-                yel[n][d].append(np.mean(predict(model, shift_lab(ims, ch, d), xc) - base) if d else 0.0)
+                yel[n][d].append(np.mean(predict(model, shift_lab(ims, ch, d), xc) - rt) if d else 0.0)
         for j, n in enumerate(core.CLIN_NAMES):
             xp = xc.copy(); xp[:, j] = rng.permutation(xp[:, j])
             perm[n].append(MAE(y[te], predict(model, ims, xp)) - MAE(y[te], base))
@@ -121,7 +123,7 @@ def report():
     json.dump({n: float(np.mean(v)) for n, v in mod.items()}, open(os.path.join(out, 'modality.json'), 'w'), indent=1)
     plt.figure(figsize=(6, 4))
     for n, c in yel.items(): plt.plot(DELTAS, [c[d] for d in DELTAS], 'o-', label=n)
-    plt.axhline(0, c='grey', lw=.5); plt.xlabel('shift applied to skin colour (Lab units)')
+    plt.axhline(0, c='grey', lw=.5); plt.xlabel('shift applied to skin colour (CIE Lab units)')
     plt.ylabel('change in predicted TSB (mg/dL)'); plt.title('What the model reacts to'); plt.legend(); plt.tight_layout()
     plt.savefig(os.path.join(out, 'yellowness.png'), dpi=110); plt.close()
 
@@ -145,6 +147,7 @@ def report():
     plt.suptitle(f'Grad-CAM ({a.cam_layer}) on held-out babies: supporting check only'); plt.tight_layout()
     plt.savefig(os.path.join(out, 'gradcam.png'), dpi=100); plt.close()
     summary = dict(bland_altman=dict(bias=float(bias), loa_low=float(bias - loa), loa_high=float(bias + loa)),
+                   population_mean_rgb=IM.reshape(-1, 3).mean(0).tolist(),   # "no photo" input for the patient card
                    yellowness=yel, clinical=json.load(open(os.path.join(out, 'clinical.json'))),
                    modality=json.load(open(os.path.join(out, 'modality.json'))), uncertainty=unc)
     json.dump(summary, open(os.path.join(out, 'summary.json'), 'w'), indent=1)
@@ -162,21 +165,26 @@ def patient():
         note = 'NOTE: this baby was in the final model\'s training data; use CV results for honest accuracy.'
     else:
         assert a.photos and None not in (a.ga, a.age, a.weight, a.sex), 'need --photos and --ga --age --weight --sex'
-        ims = np.stack([cv2.resize(cv2.cvtColor(core.skin_crop(cv2.imread(p))[0], cv2.COLOR_BGR2RGB), (core.IMG, core.IMG),
-                                   interpolation=cv2.INTER_AREA) for p in a.photos])
-        clin = np.array([[a.ga, a.age, a.weight, float(a.sex == 'M')]]); truth, name, note = None, 'new', ''
+        crops = [core.skin_crop(cv2.imread(p)) for p in a.photos]
+        ims = np.stack([cv2.resize(cv2.cvtColor(c[0], cv2.COLOR_BGR2RGB), (core.IMG, core.IMG), interpolation=cv2.INTER_AREA)
+                        for c in crops])
+        clin = np.array([[a.ga, a.age, a.weight, float(a.sex == 'M')]]); truth, name = None, 'new'
+        bad = [os.path.basename(p) for p, c in zip(a.photos, crops) if not c[2]]
+        note = (f'WARNING: card skin window or white reference not found in {", ".join(bad)}; '
+                'central crop / no white balance used, prediction less reliable.') if bad else ''
     xc = np.repeat(sc.transform(clin), len(ims), 0)
     # plain prediction, exactly as in CV (the 95% range below was measured on these)
     per_photo = predict(model, ims, xc); tsb = float(per_photo.mean())
     # Uncertainty: the 95% Bland-Altman limits measured on held-out babies (report). Disagreement between a baby's
     # photos was tested as a confidence signal and does NOT predict the error (Spearman ~0.04), so it is shown only.
     spread = float(per_photo.std(ddof=1)) if len(ims) > 1 else 0.0
-    ba = json.load(open(os.path.join(a.runs, 'report', 'summary.json')))['bland_altman']
+    summ = json.load(open(os.path.join(a.runs, 'report', 'summary.json'))); ba = summ['bland_altman']
     lo, hi = max(0.0, tsb - ba['loa_high']), tsb - ba['loa_low']   # blood TSB range consistent with this prediction
     contrib = {}
     for j, n in enumerate(core.CLIN_NAMES):                              # value -> training average, effect on prediction
         x0 = xc.copy(); x0[:, j] = 0; contrib[n] = float(tsb - predict(model, ims, x0).mean())
-    mean_img = np.broadcast_to(ims.reshape(-1, 3).mean(0).astype(np.uint8), ims.shape)
+    # "clinical only": photo replaced by the POPULATION average skin colour (not this baby's own colour)
+    mean_img = np.broadcast_to(np.rint(summ['population_mean_rgb']).astype(np.uint8), ims.shape)
     no_clin, no_photo = float(predict(model, ims, np.zeros_like(xc)).mean()), float(predict(model, mean_img, xc).mean())
     yel = {d: float(predict(model, shift_lab(ims, 2, d), xc).mean() - tsb) if d else 0.0 for d in DELTAS}
     r = int(core.risk(tsb))
@@ -214,7 +222,7 @@ def patient():
     ax.text(0, 1, '\n'.join(txt), va='top', family='monospace', fontsize=11)
     ax = fig.add_subplot(2, n + 2, (2 * n + 3, 2 * n + 4))
     ax.plot(DELTAS, [yel[d] for d in DELTAS], 'o-', c='goldenrod'); ax.axhline(0, c='grey', lw=.5)
-    ax.set(xlabel='skin made less / more yellow (b*)', ylabel='change in predicted TSB', title='Yellowness response')
+    ax.set(xlabel='skin made less / more yellow (CIE b* units)', ylabel='change in predicted TSB', title='Yellowness response')
     if note: fig.text(.01, .01, note, fontsize=9, color='grey')
     plt.tight_layout(); plt.savefig(stem + '.png', dpi=100); plt.close()
     print(json.dumps(res))
