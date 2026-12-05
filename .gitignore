@@ -23,3 +23,7 @@ tempCodeRunnerFile.py
 
 # Synopsis report
 final_synopsis_report.docx
+
+# v3 caches and run outputs
+NeoJaundice/cache/
+v3/outputs/
